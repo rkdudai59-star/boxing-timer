@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#141414">
+  <meta name="theme-color" content="#0e0907">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,31 +17,45 @@
 </head>
 <body data-state="idle" data-phase="idle">
   <main id="stage">
-    <button id="fsBtn" type="button" aria-label="전체화면" hidden>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    <button id="fsBtn" class="icon-btn" type="button" aria-label="전체화면" hidden>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
     </button>
 
     <div id="phaseLabel">대기</div>
-    <div id="time" aria-live="off">3:00</div>
+    <div id="display">
+      <div id="time" role="timer" aria-label="3:00"></div>
+    </div>
     <div id="progress" aria-hidden="true"><div id="progressFill"></div></div>
     <div id="dots" aria-hidden="true"></div>
     <div id="hint"></div>
 
     <div id="idleControls">
       <div id="summary">
-        <button class="chip" type="button" data-open="roundSec">라운드 <b id="sumRound">3:00</b></button>
-        <button class="chip" type="button" data-open="restSec">휴식 <b id="sumRest">1:00</b></button>
-        <button class="chip" type="button" data-open="rounds"><b id="sumRounds">3</b>라운드</button>
-        <button class="chip" type="button" data-open="prep">준비 <b id="sumPrep">ON</b></button>
+        <button class="chip sum" type="button" data-open="roundSec"><span>라운드</span><b id="sumRound">3:00</b></button>
+        <button class="chip sum" type="button" data-open="restSec"><span>휴식</span><b id="sumRest">1:00</b></button>
+        <button class="chip sum" type="button" data-open="rounds"><span>라운드 수</span><b id="sumRounds">3</b></button>
+        <button class="chip sum" type="button" data-open="prepSec"><span>준비</span><b id="sumPrep">10초</b></button>
       </div>
-      <div id="idlePresets" class="preset-row"></div>
-      <button id="startBtn" type="button">시작</button>
+      <div id="idlePresets" class="preset-grid"></div>
+      <button id="startBtn" class="btn solid lg" type="button">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+        <span id="startLabel">시작</span>
+      </button>
     </div>
 
     <div id="runControls">
-      <button id="resumeBtn" class="ctrl primary" type="button">계속</button>
-      <button id="skipBtn" class="ctrl" type="button">건너뛰기</button>
-      <button id="resetBtn" class="ctrl hold" type="button">길게 눌러 리셋</button>
+      <button id="skipBtn" class="btn stack" type="button">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5v13l9-6.5z" fill="currentColor"/><path d="M18 5.5v13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <span>건너뛰기</span>
+      </button>
+      <button id="resumeBtn" class="btn solid stack" type="button">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+        <span>계속</span>
+      </button>
+      <button id="resetBtn" class="btn stack hold" type="button">
+        <svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3"/><path d="M3.5 4v4.5H8"/></svg>
+        <span>리셋 <small>길게 누르기</small></span>
+      </button>
     </div>
   </main>
 
@@ -56,12 +70,15 @@
 
     <section>
       <h3>프리셋</h3>
-      <div id="panelPresets" class="preset-grid"></div>
-      <button id="savePreset" class="ghost" type="button">+ 현재 설정을 프리셋으로 저장</button>
+      <div id="panelPresets" class="preset-grid two"></div>
+      <button id="savePreset" class="btn neutral block" type="button">
+        <svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>현재 설정을 프리셋으로 저장</span>
+      </button>
     </section>
 
     <section>
-      <h3>라운드</h3>
+      <h3>시간</h3>
       <div class="row" data-key="roundSec">
         <span>라운드 시간</span>
         <div class="stepper"><button type="button" data-step="-1" aria-label="줄이기">−</button><output></output><button type="button" data-step="1" aria-label="늘리기">+</button></div>
@@ -74,10 +91,10 @@
         <span>라운드 수</span>
         <div class="stepper"><button type="button" data-step="-1" aria-label="줄이기">−</button><output></output><button type="button" data-step="1" aria-label="늘리기">+</button></div>
       </div>
-      <label class="row" data-key="prep">
-        <span>시작 전 준비 카운트다운 <small>10초</small></span>
-        <input type="checkbox" class="switch" id="prepToggle">
-      </label>
+      <div class="row" data-key="prepSec">
+        <span>준비 카운트다운 <small>0이면 끔</small></span>
+        <div class="stepper"><button type="button" data-step="-1" aria-label="줄이기">−</button><output></output><button type="button" data-step="1" aria-label="늘리기">+</button></div>
+      </div>
     </section>
 
     <section>
@@ -94,7 +111,10 @@
         <span>음량</span>
         <input type="range" id="volume" min="0" max="1" step="0.05">
       </label>
-      <button id="testSound" class="ghost" type="button">소리 테스트</button>
+      <button id="testSound" class="btn neutral block" type="button">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span id="testLabel">소리 테스트</span>
+      </button>
     </section>
 
     <p class="keys">스페이스 시작·일시정지 · → 건너뛰기 · F 전체화면</p>

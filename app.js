@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.0.0'; // sw.js의 VERSION과 같게 올린다
+  const APP_VERSION = '1.1.0'; // sw.js의 VERSION과 같게 올린다
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const body = document.body;
@@ -11,15 +11,15 @@
     roundSec: { min: 15, max: 900, step: 15 },
     restSec: { min: 0, max: 300, step: 15 },
     rounds: { min: 1, max: 30, step: 1 },
+    prepSec: { min: 0, max: 60, step: 5 }, // 0이면 준비 카운트다운 없음
   };
-  const PREP_SEC = 10;
   const WARN_SEC = 30;
   const BUILTIN_PRESETS = [
     { id: 'amateur', name: '아마추어', roundSec: 180, restSec: 60, rounds: 3 },
     { id: 'pro', name: '프로', roundSec: 180, restSec: 60, rounds: 12 },
     { id: 'spar', name: '스파링', roundSec: 120, restSec: 30, rounds: 6 },
   ];
-  const DEFAULTS = { roundSec: 180, restSec: 60, rounds: 3, prep: true, voice: true, warn: true, volume: 0.8 };
+  const DEFAULTS = { roundSec: 180, restSec: 60, rounds: 3, prepSec: 10, voice: true, warn: true, volume: 0.8 };
   const KEY_SETTINGS = 'boxingTimer.settings.v1';
   const KEY_PRESETS = 'boxingTimer.presets.v1';
 
@@ -39,9 +39,13 @@
     return Math.min(L.max, Math.max(L.min, Math.round(n / L.step) * L.step));
   }
 
-  const settings = Object.assign({}, DEFAULTS, store.get(KEY_SETTINGS, {}));
+  const saved = store.get(KEY_SETTINGS, {}) || {};
+  // v1.0의 prep(켜기/끄기)을 v1.1의 prepSec(초)로 옮긴다
+  if (saved.prepSec === undefined && typeof saved.prep === 'boolean') saved.prepSec = saved.prep ? 10 : 0;
+  delete saved.prep;
+  const settings = Object.assign({}, DEFAULTS, saved);
   for (const k of Object.keys(LIMITS)) settings[k] = clampKey(k, settings[k]);
-  for (const k of ['prep', 'voice', 'warn']) settings[k] = Boolean(settings[k]);
+  for (const k of ['voice', 'warn']) settings[k] = Boolean(settings[k]);
   settings.volume = Math.min(1, Math.max(0, Number(settings.volume) || 0));
 
   let customPresets = store.get(KEY_PRESETS, []);
@@ -194,8 +198,9 @@
     speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
   }
 
-  function say(text, delay = 0) {
-    if (!settings.voice || !hasSpeech) return;
+  // 말하기가 끝나면 onEnd를 부른다. 음성을 쓸 수 없으면 false를 돌려준다
+  function say(text, delay = 0, onEnd) {
+    if (!settings.voice || !hasSpeech) return false;
     clearTimeout(sayTimer);
     sayTimer = setTimeout(() => {
       if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
@@ -204,8 +209,10 @@
       if (koVoice) u.voice = koVoice;
       u.rate = 1.05;
       u.volume = Math.max(0.1, settings.volume);
+      if (onEnd) { u.onend = onEnd; u.onerror = onEnd; }
       speechSynthesis.speak(u);
     }, delay);
+    return true;
   }
   function cancelSpeech() {
     clearTimeout(sayTimer);
@@ -258,7 +265,7 @@
   const now = () => performance.now();
 
   function phaseDur(phase) {
-    if (phase === 'prep') return PREP_SEC;
+    if (phase === 'prep') return settings.prepSec;
     if (phase === 'round') return settings.roundSec;
     if (phase === 'rest') return settings.restSec;
     return 0;
@@ -332,7 +339,7 @@
     unlockAudio();
     closeSheet();
     S.state = 'running';
-    if (settings.prep) enterPhase('prep', 0, now(), false);
+    if (settings.prepSec > 0) enterPhase('prep', 0, now(), false);
     else enterPhase('round', 1, now(), false);
     requestWakeLock();
     showHint('화면을 탭하면 일시정지', 2600);
@@ -377,11 +384,60 @@
   // ---------- 렌더링 ----------
   const el = {
     time: $('#time'), label: $('#phaseLabel'), fill: $('#progressFill'), dots: $('#dots'), hint: $('#hint'),
-    startBtn: $('#startBtn'), sumRound: $('#sumRound'), sumRest: $('#sumRest'), sumRounds: $('#sumRounds'), sumPrep: $('#sumPrep'),
+    startLabel: $('#startLabel'), sumRound: $('#sumRound'), sumRest: $('#sumRest'), sumRounds: $('#sumRounds'), sumPrep: $('#sumPrep'),
     idlePresets: $('#idlePresets'), panelPresets: $('#panelPresets'), toast: $('#toast'),
-    prepToggle: $('#prepToggle'), voiceToggle: $('#voiceToggle'), warnToggle: $('#warnToggle'), volume: $('#volume'),
+    voiceToggle: $('#voiceToggle'), warnToggle: $('#warnToggle'), volume: $('#volume'),
+    testSound: $('#testSound'), testLabel: $('#testLabel'),
   };
-  const themeMeta = $('meta[name="theme-color"]');
+
+  // ---------- 7세그먼트 숫자 (SVG로 직접 그림: 폰트 파일 없음) ----------
+  // 획 두께(T)를 굵게 잡아 멀리서도 읽히게 하고, 꺼진 획은 CSS에서 희미하게 남긴다
+  const SEG = { W: 56, H: 100, T: 12, G: 1.6, S: 14, C: 16 };
+  const DIGIT_SEGS = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', ' ': '' };
+  const segDigits = [];
+  let shownText = '';
+
+  function buildDisplay() {
+    const { W, H, T, G, S: gap, C } = SEG;
+    const h = T / 2;
+    const hz = (y, x0, x1) => `${x0},${y} ${x0 + h},${y - h} ${x1 - h},${y - h} ${x1},${y} ${x1 - h},${y + h} ${x0 + h},${y + h}`;
+    const vt = (x, y0, y1) => `${x},${y0} ${x + h},${y0 + h} ${x + h},${y1 - h} ${x},${y1} ${x - h},${y1 - h} ${x - h},${y0 + h}`;
+    const L = h, R = W - h, TOP = h, MID = H / 2, BOT = H - h;
+    const polys = {
+      a: hz(TOP, L + G, R - G), b: vt(R, TOP + G, MID - G), c: vt(R, MID + G, BOT - G),
+      d: hz(BOT, L + G, R - G), e: vt(L, MID + G, BOT - G), f: vt(L, TOP + G, MID - G), g: hz(MID, L + G, R - G),
+    };
+    const cx = 2 * W + gap + gap / 2 + C / 2;
+    const xs = [0, W + gap, cx + C / 2 + gap / 2, cx + C / 2 + gap / 2 + W + gap];
+    const total = xs[3] + W;
+    const slant = 12; // 기울임으로 생기는 가로 이동량
+    const digitSvg = x => `<g transform="translate(${x} 0)">${Object.entries(polys).map(([k, p]) => `<polygon class="sg" data-s="${k}" points="${p}"/>`).join('')}</g>`;
+    el.time.innerHTML =
+      `<svg viewBox="-12 -12 ${total + slant + 24} ${H + 24}" aria-hidden="true">` +
+      `<g transform="translate(${slant} 0) skewX(-7)">` +
+      xs.map(digitSvg).join('') +
+      `<circle class="col" cx="${cx}" cy="${H * 0.3}" r="${T * 0.55}"/><circle class="col" cx="${cx}" cy="${H * 0.7}" r="${T * 0.55}"/>` +
+      `</g></svg>`;
+    $$('g g', el.time).forEach(g => {
+      const map = {};
+      $$('polygon', g).forEach(p => { map[p.dataset.s] = p; });
+      segDigits.push(map);
+    });
+  }
+
+  // 초를 받아 "MM:SS"로 표시. 분의 앞자리 0은 꺼 둔다 (예: " 3:00")
+  function setDisplay(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    const text = `${m < 10 ? ' ' : ''}${m}${String(s).padStart(2, '0')}`;
+    if (text === shownText) return;
+    shownText = text;
+    [...text].forEach((ch, i) => {
+      const on = DIGIT_SEGS[ch] || '';
+      for (const [k, poly] of Object.entries(segDigits[i])) poly.classList.toggle('on', on.includes(k));
+    });
+    el.time.setAttribute('aria-label', fmt(sec));
+  }
 
   let hintUntil = 0;
   let hintText = '';
@@ -408,7 +464,6 @@
     return 0;
   }
 
-  let lastTheme = '';
   function render() {
     body.dataset.state = S.state;
     body.dataset.phase = S.phase;
@@ -419,8 +474,7 @@
     if (S.state === 'idle') shown = settings.roundSec;
     else if (S.state === 'done') shown = 0;
     else shown = Math.ceil(rem / 1000);
-    const text = fmt(shown);
-    if (el.time.textContent !== text) el.time.textContent = text;
+    setDisplay(shown);
 
     body.classList.toggle('warn', active && S.phase === 'round' && S.durMs > WARN_SEC * 1000 && rem <= WARN_SEC * 1000);
 
@@ -442,10 +496,7 @@
     if (hint) el.hint.textContent = hint;
     el.hint.classList.toggle('show', Boolean(hint));
 
-    el.startBtn.textContent = S.state === 'done' ? '다시 시작' : '시작';
-
-    const theme = getComputedStyle(body).getPropertyValue('--bg').trim();
-    if (theme && theme !== lastTheme) { lastTheme = theme; themeMeta.setAttribute('content', theme); }
+    el.startLabel.textContent = S.state === 'done' ? '다시 시작' : '시작';
   }
 
   function presetMatches(p) {
@@ -453,7 +504,7 @@
   }
   function renderPresets() {
     const list = [...BUILTIN_PRESETS.map(p => ({ ...p, builtin: true })), ...customPresets];
-    const chip = (p, withDelete) => `<span class="preset-wrap"><button type="button" class="chip${presetMatches(p) ? ' active' : ''}" data-preset="${p.id}"><b>${p.name}</b><small>${fmt(p.roundSec)}/${fmt(p.restSec)} · ${p.rounds}R</small></button>${withDelete && !p.builtin ? `<button type="button" class="del" data-del="${p.id}" aria-label="${p.name} 삭제">×</button>` : ''}</span>`;
+    const chip = (p, withDelete) => `<span class="preset-wrap"><button type="button" class="chip preset${presetMatches(p) ? ' active' : ''}" data-preset="${p.id}"><b>${p.name}</b><small>${fmt(p.roundSec)}/${fmt(p.restSec)} · ${p.rounds}R</small></button>${withDelete && !p.builtin ? `<button type="button" class="del" data-del="${p.id}" aria-label="${p.name} 삭제">×</button>` : ''}</span>`;
     el.idlePresets.innerHTML = list.map(p => chip(p, false)).join('');
     el.panelPresets.innerHTML = list.map(p => chip(p, true)).join('');
   }
@@ -462,15 +513,14 @@
     for (const key of Object.keys(LIMITS)) {
       const row = $(`.row[data-key="${key}"]`);
       const v = settings[key];
-      $('output', row).textContent = key === 'rounds' ? `${v}` : fmt(v);
+      $('output', row).textContent = key === 'rounds' ? `${v}` : key === 'prepSec' ? (v ? `${v}초` : '끔') : fmt(v);
       $('[data-step="-1"]', row).disabled = v <= LIMITS[key].min;
       $('[data-step="1"]', row).disabled = v >= LIMITS[key].max;
     }
     el.sumRound.textContent = fmt(settings.roundSec);
     el.sumRest.textContent = settings.restSec ? fmt(settings.restSec) : '없음';
     el.sumRounds.textContent = settings.rounds;
-    el.sumPrep.textContent = settings.prep ? 'ON' : 'OFF';
-    el.prepToggle.checked = settings.prep;
+    el.sumPrep.textContent = settings.prepSec ? `${settings.prepSec}초` : '끔';
     el.voiceToggle.checked = settings.voice;
     el.warnToggle.checked = settings.warn;
     el.volume.value = settings.volume;
@@ -515,7 +565,7 @@
     if (S.state === 'running') pause();
     else if (S.state === 'paused') resume();
   });
-  el.startBtn.addEventListener('click', start);
+  $("#startBtn").addEventListener('click', start);
   $('#resumeBtn').addEventListener('click', resume);
   $('#skipBtn').addEventListener('click', skip);
 
@@ -565,16 +615,31 @@
     });
   });
 
-  el.prepToggle.addEventListener('change', () => { settings.prep = el.prepToggle.checked; settingsChanged(); });
   el.voiceToggle.addEventListener('change', () => { settings.voice = el.voiceToggle.checked; if (!settings.voice) cancelSpeech(); settingsChanged(); });
   el.warnToggle.addEventListener('change', () => { settings.warn = el.warnToggle.checked; settingsChanged(); });
   el.volume.addEventListener('input', () => { settings.volume = Number(el.volume.value); sfx.setVolume(settings.volume); saveSettings(); });
 
-  $('#testSound').addEventListener('click', () => {
+  // 소리 테스트: 재생이 끝날 때까지 버튼을 잠가서 연타로 소리가 겹치지 않게 한다
+  let testing = false;
+  el.testSound.addEventListener('click', () => {
+    if (testing) return;
+    testing = true;
+    el.testSound.disabled = true;
+    el.testLabel.textContent = '재생 중…';
+    let fallback = 0;
+    const done = () => {
+      if (!testing) return;
+      testing = false;
+      clearTimeout(fallback);
+      el.testSound.disabled = false;
+      el.testLabel.textContent = '소리 테스트';
+    };
     unlockAudio();
     sfx.bell(1);
     setTimeout(() => sfx.warn(), 1400);
-    say('1라운드 시작', 2200);
+    // 음성이 있으면 말이 끝날 때 풀고, 없으면 벨 여운이 끝나는 3초 뒤에 푼다. 8초는 안전장치
+    const spoke = say('1라운드 시작', 2200, () => setTimeout(done, 200));
+    fallback = setTimeout(done, spoke ? 8000 : 3000);
   });
 
   function onPresetClick(e) {
@@ -642,6 +707,7 @@
 
   // ---------- 시작 ----------
   $('#version').textContent = `v${APP_VERSION}`;
+  buildDisplay();
   renderSettings();
   render();
   setInterval(tick, 100);
