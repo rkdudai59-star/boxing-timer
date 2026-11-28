@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0907">
+  <meta name="robots" content="noindex">
+  <title>음성 명령 테스트</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0e0907; --text: #f6ede8; --muted: rgba(246,237,232,.6); --line: rgba(255,226,210,.16); --glass: rgba(255,236,224,.06); --go: #22e06a; --stop: #ff3b3b; --warn: #ffae00; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+    main { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    h1 { font-size: 20px; margin: 4px 0 0; }
+    .card { border: 1px solid var(--line); background: var(--glass); border-radius: 16px; padding: 14px; }
+    .env { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+    .env dt { color: var(--muted); }
+    .env dd { margin: 0; word-break: break-all; }
+    .ok { color: var(--go); } .bad { color: var(--stop); } .meh { color: var(--warn); }
+    #flash { height: 120px; border-radius: 16px; display: grid; place-items: center; font-size: 34px; font-weight: 800; letter-spacing: .04em; border: 1px solid var(--line); background: var(--glass); transition: background-color .3s, color .3s; }
+    #flash.go { background: var(--go); color: #062b12; transition: none; }
+    #flash.stop { background: var(--stop); color: #fff; transition: none; }
+    #live { min-height: 2.8em; font-size: 18px; }
+    #live .interim { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+    button { font: inherit; color: inherit; min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--glass); font-weight: 650; cursor: pointer; touch-action: manipulation; }
+    button:disabled { opacity: .4; }
+    #toggle { min-height: 64px; font-size: 20px; font-weight: 800; border: 0; background: var(--go); color: #062b12; }
+    #toggle.on { background: var(--stop); color: #fff; }
+    .stat { text-align: center; }
+    .stat b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+    .stat span { font-size: 12px; color: var(--muted); }
+    label.opt { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+    label.opt input { width: 20px; height: 20px; }
+    #log { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 40dvh; overflow-y: auto; }
+    #log li { padding: 6px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 62px 1fr; gap: 8px; }
+    #log li time { color: var(--muted); font-variant-numeric: tabular-nums; }
+    #log .tag { font-weight: 700; margin-right: 6px; }
+    #log .cmd-start .tag { color: var(--go); } #log .cmd-stop .tag { color: var(--stop); }
+    #log .near .tag { color: var(--warn); } #log .sys { color: var(--muted); }
+    h2 { font-size: 13px; color: var(--muted); margin: 0 0 8px; font-weight: 600; letter-spacing: .08em; }
+    p.note { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>음성 명령 테스트 <small style="color:var(--muted);font-weight:500">“타이머 시작” / “타이머 정지”</small></h1>
+
+  <section class="card">
+    <h2>환경</h2>
+    <dl class="env">
+      <dt>음성인식</dt><dd id="envSR">확인 중…</dd>
+      <dt>기기 내 처리</dt><dd id="envLocal">확인 중…</dd>
+      <dt>브라우저</dt><dd id="envUA"></dd>
+    </dl>
+    <label class="opt"><input type="checkbox" id="optLocal" disabled> 기기 안에서만 처리 (서버 전송 안 함)</label>
+    <button id="installLocal" type="button" hidden>한국어 기기 내 인식 모델 설치</button>
+  </section>
+
+  <div id="flash">대기</div>
+  <div id="live" class="card">&nbsp;</div>
+
+  <button id="toggle" type="button">듣기 시작</button>
+
+  <section class="card">
+    <div class="grid3">
+      <div class="stat"><b id="cStart">0</b><span>타이머 시작</span></div>
+      <div class="stat"><b id="cStop">0</b><span>타이머 정지</span></div>
+      <div class="stat"><b id="cNear">0</b><span>비슷한 말 (명령 아님)</span></div>
+      <div class="stat"><b id="cRestart">0</b><span>다시 듣기 횟수</span></div>
+      <div class="stat"><b id="cErr">0</b><span>오류</span></div>
+      <div class="stat"><b id="cTime">0:00</b><span>들은 시간</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>앱 소리 자기 인식 테스트 (듣는 중에 눌러 보세요)</h2>
+    <div class="grid">
+      <button type="button" data-say="3라운드 시작">“3라운드 시작”</button>
+      <button type="button" data-say="10초 후 마지막 라운드">“10초 후 마지막 라운드”</button>
+      <button type="button" data-say="휴식">“휴식”</button>
+      <button type="button" id="bell">벨 소리</button>
+    </div>
+    <p class="note">이 소리들이 “타이머 시작/정지”로 잡히면 안 됩니다. 잡히면 기록에 빨갛게/초록으로 남습니다.</p>
+  </section>
+
+  <section class="card">
+    <h2>기록</h2>
+    <div class="grid" style="margin-bottom:10px">
+      <button type="button" id="copy">기록 복사 (Claude에게 붙여넣기)</button>
+      <button type="button" id="clear">기록 지우기</button>
+    </div>
+    <ul id="log"></ul>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const LANG = 'ko-KR';
+
+  // ---------- 명령 판정 ----------
+  // "타이머"(+흔한 오인식)와 시작/정지 계열 단어가 함께 있어야 명령으로 본다
+  const TIMER_RE = /(타이머|타이마|타임어|타이 머|timer)/i;
+  const START_RE = /(시작|스타트|start|출발)/i;
+  const STOP_RE = /(정지|스톱|스탑|stop|멈춰|멈춤|그만|중지|일시정지)/i;
+
+  function classify(text) {
+    const t = text.replace(/\s+/g, ' ');
+    const hasTimer = TIMER_RE.test(t);
+    const isStart = START_RE.test(t);
+    const isStop = STOP_RE.test(t);
+    if (hasTimer && isStop) return 'stop';      // "타이머 정지"가 "시작"보다 우선
+    if (hasTimer && isStart) return 'start';
+    if (isStart || isStop || hasTimer) return 'near';
+    return null;
+  }
+
+  // ---------- 화면 ----------
+  const counts = { start: 0, stop: 0, near: 0, restart: 0, err: 0 };
+  const logItems = [];
+  const t0 = Date.now();
+  const stamp = () => {
+    const s = Math.floor((Date.now() - t0) / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  function renderCounts() {
+    $('#cStart').textContent = counts.start;
+    $('#cStop').textContent = counts.stop;
+    $('#cNear').textContent = counts.near;
+    $('#cRestart').textContent = counts.restart;
+    $('#cErr').textContent = counts.err;
+  }
+  function log(kind, text, extra = '') {
+    const tag = { start: '시작', stop: '정지', near: '비슷', sys: '', final: '' }[kind] || '';
+    const item = { time: stamp(), kind, text, extra };
+    logItems.push(item);
+    const li = document.createElement('li');
+    li.className = kind === 'start' ? 'cmd-start' : kind === 'stop' ? 'cmd-stop' : kind;
+    li.innerHTML = `<time>${item.time}</time><span>${tag ? `<span class="tag">[${tag}]</span>` : ''}</span>`;
+    li.lastChild.append(document.createTextNode(text + (extra ? `  ${extra}` : '')));
+    $('#log').prepend(li);
+  }
+
+  let flashTimer = 0;
+  function flash(kind) {
+    const f = $('#flash');
+    f.className = kind === 'start' ? 'go' : 'stop';
+    f.textContent = kind === 'start' ? '타이머 시작!' : '타이머 정지!';
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { f.className = ''; f.textContent = listening ? '듣는 중' : '대기'; }, 1200);
+    beep(kind === 'start' ? 1046 : 523);
+    if (navigator.vibrate) navigator.vibrate(80);
+  }
+
+  // ---------- 소리 (피드백 비프, 벨) ----------
+  let ctx = null;
+  function audio() {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state !== 'running') ctx.resume();
+    return ctx;
+  }
+  function beep(freq) {
+    const c = audio(), t = c.currentTime + .01;
+    const o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(.4, t + .01);
+    g.gain.exponentialRampToValueAtTime(.0001, t + .18);
+    o.connect(g).connect(c.destination);
+    o.start(t); o.stop(t + .2);
+  }
+  function bell() {
+    const c = audio(), t0 = c.currentTime + .02;
+    [[1, 1, 2.4], [2, .55, 1.8], [2.76, .5, 1.3], [4.07, .35, .9], [5.4, .22, .6]].forEach(([r, a, d]) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.frequency.value = 640 * r;
+      g.gain.setValueAtTime(.0001, t0);
+      g.gain.exponentialRampToValueAtTime(a * .3, t0 + .004);
+      g.gain.exponentialRampToValueAtTime(.0001, t0 + d);
+      o.connect(g).connect(c.destination);
+      o.start(t0); o.stop(t0 + d + .05);
+    });
+  }
+  function say(text) {
+    if (!('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = LANG;
+    u.rate = 1.05;
+    speechSynthesis.speak(u);
+  }
+
+  // ---------- 환경 확인 ----------
+  $('#envUA').textContent = navigator.userAgent;
+  let localState = 'unknown';
+  async function checkLocal() {
+    if (!SR) return 'unsupported';
+    try {
+      if (typeof SR.available === 'function') return String(await SR.available({ langs: [LANG], processLocally: true }));
+      if (typeof SR.availableOnDevice === 'function') return String(await SR.availableOnDevice(LANG));
+      return 'api-missing';
+    } catch (e) {
+      return `error: ${e.message || e}`;
+    }
+  }
+  async function refreshEnv() {
+    $('#envSR').innerHTML = SR ? '<span class="ok">지원</span>' : '<span class="bad">미지원 (이 브라우저로는 불가)</span>';
+    localState = await checkLocal();
+    const label = {
+      available: '<span class="ok">사용 가능</span>',
+      downloadable: '<span class="meh">설치하면 사용 가능</span>',
+      downloading: '<span class="meh">설치 중</span>',
+      unavailable: '<span class="bad">불가 (서버 처리만 가능)</span>',
+      'api-missing': '<span class="bad">이 크롬 버전에 기능 없음 (서버 처리만 가능)</span>',
+      unsupported: '<span class="bad">-</span>',
+    }[localState] || `<span class="meh">${localState}</span>`;
+    $('#envLocal').innerHTML = label;
+    $('#optLocal').disabled = localState !== 'available';
+    $('#installLocal').hidden = localState !== 'downloadable';
+    log('sys', `환경: 음성인식 ${SR ? '지원' : '미지원'}, 기기 내 처리 ${localState}`);
+  }
+  $('#installLocal').addEventListener('click', async () => {
+    try {
+      const ok = typeof SR.install === 'function'
+        ? await SR.install({ langs: [LANG], processLocally: true })
+        : typeof SR.installOnDevice === 'function' ? await SR.installOnDevice(LANG) : false;
+      log('sys', `기기 내 모델 설치 결과: ${ok}`);
+    } catch (e) {
+      log('sys', `기기 내 모델 설치 실패: ${e.message || e}`);
+    }
+    refreshEnv();
+  });
+
+  // ---------- 음성인식 ----------
+  let rec = null;
+  let listening = false;
+  let listenStart = 0;
+  let listenedMs = 0;
+  let lastFired = { kind: null, at: 0 };
+  const handled = new Set(); // 같은 발화를 중간결과·최종결과에서 두 번 세지 않기
+
+  function fire(kind, text, key) {
+    if (handled.has(key)) return;
+    handled.add(key);
+    const now = Date.now();
+    if (lastFired.kind === kind && now - lastFired.at < 1500) return; // 연속 중복 방지
+    lastFired = { kind, at: now };
+    counts[kind]++;
+    renderCounts();
+    log(kind, text);
+    flash(kind);
+  }
+
+  let session = 0;
+  function createRec() {
+    const r = new SR();
+    r.lang = LANG;
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 3;
+    if ($('#optLocal').checked) {
+      if ('processLocally' in r) r.processLocally = true;
+      else if ('mode' in r) r.mode = 'ondevice-only';
+    }
+    const sid = ++session;
+
+    r.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const best = res[0].transcript.trim();
+        const key = `${sid}:${i}`;
+        // 대안 문장까지 확인 (1순위가 틀려도 2·3순위에 명령이 있을 수 있음)
+        let cmd = null;
+        for (let a = 0; a < res.length && !cmd; a++) {
+          const c = classify(res[a].transcript);
+          if (c === 'start' || c === 'stop') cmd = { kind: c, text: res[a].transcript.trim(), alt: a };
+        }
+        if (cmd) fire(cmd.kind, cmd.text + (cmd.alt ? ` (${cmd.alt + 1}순위)` : '') + (res.isFinal ? '' : ' (중간결과)'), key);
+        if (res.isFinal) {
+          const conf = res[0].confidence ? ` 신뢰도 ${res[0].confidence.toFixed(2)}` : '';
+          if (!cmd && classify(best) === 'near') { counts.near++; renderCounts(); log('near', best, conf); }
+          else if (!cmd) log('final', best, conf);
+        } else {
+          interim += best + ' ';
+        }
+      }
+      const last = e.results[e.results.length - 1];
+      $('#live').innerHTML = '';
+      const span = document.createElement('span');
+      span.className = last && !last.isFinal ? 'interim' : '';
+      span.textContent = (interim || (last ? last[0].transcript : '')).trim() || ' ';
+      $('#live').append(span);
+    };
+
+    r.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return; // 조용해서 끊긴 것: 다시 듣기로 처리
+      counts.err++;
+      renderCounts();
+      log('sys', `오류: ${e.error}${e.message ? ` (${e.message})` : ''}`);
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'language-not-supported') stop();
+    };
+
+    r.onend = () => {
+      if (!listening || sid !== session) return;
+      // 브라우저가 스스로 끊으면 바로 다시 듣는다. 이때 "띵" 소리가 나는지가 확인 포인트
+      counts.restart++;
+      renderCounts();
+      try { rec = createRec(); rec.start(); } catch (err) { log('sys', `다시 듣기 실패: ${err.message}`); stop(); }
+    };
+    return r;
+  }
+
+  let wake = null;
+  async function start() {
+    if (!SR) return;
+    audio();
+    listening = true;
+    listenStart = Date.now();
+    handled.clear();
+    $('#toggle').textContent = '듣기 중지';
+    $('#toggle').classList.add('on');
+    $('#flash').textContent = '듣는 중';
+    $('#optLocal').disabled = true;
+    log('sys', `듣기 시작 (${$('#optLocal').checked ? '기기 내 처리' : '서버 처리'})`);
+    try { rec = createRec(); rec.start(); } catch (e) { log('sys', `시작 실패: ${e.message}`); stop(); }
+    try { wake = await navigator.wakeLock?.request('screen'); } catch { /* 없어도 됨 */ }
+  }
+  function stop() {
+    if (listening) listenedMs += Date.now() - listenStart;
+    listening = false;
+    session++;
+    try { rec && rec.abort(); } catch { /* 무시 */ }
+    rec = null;
+    $('#toggle').textContent = '듣기 시작';
+    $('#toggle').classList.remove('on');
+    $('#flash').textContent = '대기';
+    $('#optLocal').disabled = localState !== 'available';
+    log('sys', '듣기 중지');
+    wake?.release?.().catch(() => {});
+    wake = null;
+  }
+  $('#toggle').addEventListener('click', () => (listening ? stop() : start()));
+
+  setInterval(() => {
+    const ms = listenedMs + (listening ? Date.now() - listenStart : 0);
+    const s = Math.floor(ms / 1000);
+    $('#cTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 500);
+
+  document.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => {
+    log('sys', `앱 음성 재생: “${b.dataset.say}”`);
+    say(b.dataset.say);
+  }));
+  $('#bell').addEventListener('click', () => { log('sys', '벨 재생'); bell(); });
+
+  $('#copy').addEventListener('click', async () => {
+    const summary = `[요약] 시작 ${counts.start} / 정지 ${counts.stop} / 비슷 ${counts.near} / 다시듣기 ${counts.restart} / 오류 ${counts.err} / 들은시간 ${$('#cTime').textContent} / 기기내처리 ${localState}\n[브라우저] ${navigator.userAgent}`;
+    const lines = logItems.map(i => `${i.time} ${i.kind} ${i.text}${i.extra ? ' ' + i.extra : ''}`);
+    const text = `${summary}\n${lines.join('\n')}`;
+    try { await navigator.clipboard.writeText(text); $('#copy').textContent = '복사됨!'; }
+    catch { prompt('아래 내용을 복사하세요', text); }
+    setTimeout(() => { $('#copy').textContent = '기록 복사 (Claude에게 붙여넣기)'; }, 1500);
+  });
+  $('#clear').addEventListener('click', () => {
+    logItems.length = 0;
+    $('#log').innerHTML = '';
+    Object.keys(counts).forEach(k => { counts[k] = 0; });
+    renderCounts();
+  });
+
+  if (!SR) { $('#toggle').disabled = true; }
+  refreshEnv();
+})();
+</script>
+</body>
+</html>
