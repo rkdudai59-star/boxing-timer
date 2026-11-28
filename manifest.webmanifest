@@ -1,0 +1,16 @@
+{
+  "name": "복싱 라운드 타이머",
+  "short_name": "복싱 타이머",
+  "description": "폰, 노트북, TV에서 쓰는 복싱 라운드 타이머",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#141414",
+  "theme_color": "#141414",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
