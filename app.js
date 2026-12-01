@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.1.0'; // sw.js의 VERSION과 같게 올린다
+  const APP_VERSION = '1.2.0'; // sw.js의 VERSION과 같게 올린다
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const body = document.body;
@@ -19,7 +19,7 @@
     { id: 'pro', name: '프로', roundSec: 180, restSec: 60, rounds: 12 },
     { id: 'spar', name: '스파링', roundSec: 120, restSec: 30, rounds: 6 },
   ];
-  const DEFAULTS = { roundSec: 180, restSec: 60, rounds: 3, prepSec: 10, voice: true, warn: true, volume: 0.8 };
+  const DEFAULTS = { roundSec: 180, restSec: 60, rounds: 3, prepSec: 10, voiceMode: 'ko', bell: 'real', warn: true, volume: 0.8, shake: 'off' };
   const KEY_SETTINGS = 'boxingTimer.settings.v1';
   const KEY_PRESETS = 'boxingTimer.presets.v1';
 
@@ -43,9 +43,16 @@
   // v1.0의 prep(켜기/끄기)을 v1.1의 prepSec(초)로 옮긴다
   if (saved.prepSec === undefined && typeof saved.prep === 'boolean') saved.prepSec = saved.prep ? 10 : 0;
   delete saved.prep;
+  // v1.1의 voice(켜기/끄기)를 v1.2의 voiceMode(끔/한국어/영어)로 옮긴다
+  if (saved.voiceMode === undefined && typeof saved.voice === 'boolean') saved.voiceMode = saved.voice ? 'ko' : 'off';
+  delete saved.voice;
   const settings = Object.assign({}, DEFAULTS, saved);
   for (const k of Object.keys(LIMITS)) settings[k] = clampKey(k, settings[k]);
-  for (const k of ['voice', 'warn']) settings[k] = Boolean(settings[k]);
+  settings.warn = Boolean(settings.warn);
+  const pick = (k, allowed) => { if (!allowed.includes(settings[k])) settings[k] = DEFAULTS[k]; };
+  pick('shake', ['off', 'pause', 'reset']);
+  pick('voiceMode', ['off', 'ko', 'en']);
+  pick('bell', ['real', 'synth', 'electric']);
   settings.volume = Math.min(1, Math.max(0, Number(settings.volume) || 0));
 
   let customPresets = store.get(KEY_PRESETS, []);
@@ -60,11 +67,22 @@
 
   const fmt = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
-  // ---------- 효과음 (Web Audio로 직접 합성: 파일 없음) ----------
+  // ---------- 효과음 (녹음 파일 + Web Audio 합성) ----------
+  const VOICE_ROUNDS = 12; // 영어 녹음이 있는 라운드 수
+  const SAMPLE_URLS = {
+    bell: 'sounds/bell.m4a',
+    next_round: 'sounds/voice/next_round.mp3',
+    final_round: 'sounds/voice/final_round.mp3',
+  };
+  for (let i = 1; i <= VOICE_ROUNDS; i++) SAMPLE_URLS[`round${i}`] = `sounds/voice/round${i}.mp3`;
+
   const sfx = (() => {
     let ctx = null;
     let master = null;
     let noise = null;
+    const buffers = {};
+    const loading = {};
+    const clips = new Set(); // 재생 중인 음성 (리셋하면 멈춤)
 
     function ensure() {
       if (!ctx) {
@@ -73,7 +91,12 @@
         ctx = new AC();
         master = ctx.createGain();
         master.gain.value = settings.volume;
-        master.connect(ctx.destination);
+        // 종이 겹쳐 울릴 때 소리가 깨지지 않게 컴프레서를 거친다
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -6;
+        comp.ratio.value = 8;
+        master.connect(comp);
+        comp.connect(ctx.destination);
         const len = Math.floor(ctx.sampleRate * 0.1);
         noise = ctx.createBuffer(1, len, ctx.sampleRate);
         const d = noise.getChannelData(0);
@@ -86,6 +109,63 @@
     }
 
     function setVolume(v) { if (master) master.gain.value = v; }
+
+    // 녹음 파일을 한 번만 받아서 디코딩해 둔다
+    function load(name) {
+      if (buffers[name]) return Promise.resolve(buffers[name]);
+      if (loading[name]) return loading[name];
+      if (!ensure() || !SAMPLE_URLS[name]) return Promise.resolve(null);
+      loading[name] = fetch(SAMPLE_URLS[name])
+        .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+        .then(ab => new Promise((res, rej) => {
+          const p = ctx.decodeAudioData(ab, res, rej); // 구형 Safari는 콜백 방식만 지원
+          if (p && p.then) p.then(res, rej);
+        }))
+        .then(b => { buffers[name] = b; return b; })
+        .catch(() => { delete loading[name]; return null; });
+      return loading[name];
+    }
+    function playBuffer(name, t0, gain = 1, track = false) {
+      const b = buffers[name];
+      if (!b) return 0;
+      const s = ctx.createBufferSource();
+      s.buffer = b;
+      const g = ctx.createGain();
+      g.gain.value = gain;
+      s.connect(g);
+      g.connect(master);
+      s.start(t0);
+      if (track) { clips.add(s); s.onended = () => clips.delete(s); }
+      return b.duration;
+    }
+
+    // 전기 벨: 작은 금속 종을 초당 22번 두드리는 "따르르릉"
+    function hammer(t0) {
+      const f = 1150;
+      const out = ctx.createGain();
+      out.gain.value = 0.16;
+      out.connect(master);
+      for (const [ratio, amp, decay] of [[1, 1, .12], [2.32, .6, .09], [4.25, .4, .06], [6.1, .25, .04]]) {
+        const o = ctx.createOscillator();
+        o.frequency.value = f * ratio;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(amp, t0 + 0.002);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+        o.connect(g);
+        g.connect(out);
+        o.start(t0);
+        o.stop(t0 + decay + 0.02);
+      }
+    }
+    function electric(t0, count) {
+      const burst = 0.9;
+      const gap = 0.25;
+      for (let k = 0; k < count; k++) {
+        const tb = t0 + k * (burst + gap);
+        for (let t = tb; t < tb + burst; t += 1 / 22) hammer(t);
+      }
+    }
 
     // 종 한 번 치기: 비배음 성분을 겹쳐 금속성 소리를 낸다
     function strike(t0) {
@@ -153,10 +233,31 @@
     return {
       ensure,
       setVolume,
+      load,
+      // count: 라운드 시작 1번, 라운드 끝 3번
       bell(count = 1) {
         if (!ensure()) return;
         const t = ctx.currentTime + 0.03;
+        if (settings.bell === 'real') {
+          if (buffers.bell) {
+            for (let i = 0; i < count; i++) playBuffer('bell', t + i * 0.45, count > 1 ? 0.7 : 1);
+            return;
+          }
+          load('bell'); // 아직 못 받았으면 이번엔 합성 벨로 대신한다
+        }
+        if (settings.bell === 'electric') { electric(t, count); return; }
         for (let i = 0; i < count; i++) strike(t + i * 0.42);
+      },
+      // 녹음된 음성을 delay초 뒤에 재생한다. 재생 길이(초)를 돌려준다
+      async clip(name, delay = 0) {
+        if (!ensure()) return 0;
+        const b = await load(name);
+        if (!b) return 0;
+        return playBuffer(name, ctx.currentTime + delay, 1, true);
+      },
+      stopClips() {
+        clips.forEach(s => { try { s.stop(); } catch { /* 이미 끝남 */ } });
+        clips.clear();
       },
       warn() {
         if (!ensure()) return;
@@ -200,7 +301,7 @@
 
   // 말하기가 끝나면 onEnd를 부른다. 음성을 쓸 수 없으면 false를 돌려준다
   function say(text, delay = 0, onEnd) {
-    if (!settings.voice || !hasSpeech) return false;
+    if (settings.voiceMode !== 'ko' || !hasSpeech) return false;
     clearTimeout(sayTimer);
     sayTimer = setTimeout(() => {
       if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
@@ -209,19 +310,57 @@
       if (koVoice) u.voice = koVoice;
       u.rate = 1.05;
       u.volume = Math.max(0.1, settings.volume);
-      if (onEnd) { u.onend = onEnd; u.onerror = onEnd; }
+      // 음성 엔진이 멈춰 있는 브라우저(예: 일부 앱 내장 브라우저)는 시작 신호가 오지 않는다.
+      // 2.5초 안에 시작하지 않으면 큐를 비우고 안내를 한 번 띄운다
+      let started = false;
+      let finished = false;
+      const finish = () => { if (finished) return; finished = true; clearTimeout(watch); if (onEnd) onEnd(); };
+      const watch = setTimeout(() => {
+        if (started) return;
+        speechSynthesis.cancel();
+        warnSpeechOnce();
+        finish();
+      }, 2500);
+      u.onstart = () => { started = true; };
+      u.onend = finish;
+      u.onerror = finish;
       speechSynthesis.speak(u);
     }, delay);
     return true;
   }
+  let speechWarned = false;
+  function warnSpeechOnce() {
+    if (speechWarned) return;
+    speechWarned = true;
+    toast('이 브라우저에서는 한국어 음성이 나오지 않습니다. 폰의 크롬·사파리에서 열거나 영어 음성을 써 주세요.', 5000);
+  }
   function cancelSpeech() {
     clearTimeout(sayTimer);
     if (hasSpeech) speechSynthesis.cancel();
+    sfx.stopClips();
+  }
+
+  // 영어 녹음 선택: 마지막 라운드 → final round, 1~12 → round N, 13 이상 → next round
+  function enRoundClip(r) {
+    if (r === settings.rounds && settings.rounds > 1) return 'final_round';
+    if (r <= VOICE_ROUNDS) return `round${r}`;
+    return 'next_round';
+  }
+  // 지금 설정에 필요한 녹음 파일을 미리 받아 둔다
+  function preloadSounds() {
+    if (settings.bell === 'real') sfx.load('bell');
+    if (settings.voiceMode === 'en') {
+      const n = Math.min(settings.rounds, VOICE_ROUNDS);
+      for (let i = 1; i <= n; i++) sfx.load(`round${i}`);
+      sfx.load('next_round');
+      sfx.load('final_round');
+    }
   }
 
   // iOS는 사용자 탭 안에서 한 번 소리를 내야 이후 자동 재생이 된다
   function unlockAudio() {
     sfx.ensure();
+    preloadSounds();
     if (hasSpeech && !speechUnlocked) {
       speechUnlocked = true;
       const u = new SpeechSynthesisUtterance(' ');
@@ -274,9 +413,15 @@
     return r === settings.rounds && settings.rounds > 1 ? '마지막 라운드' : `${r}라운드`;
   }
 
+  // 영어 녹음은 라운드 시작에만 나온다 (준비·휴식·완료 녹음은 없음)
+  // 녹음 내용: round1~12 = "Round N", next_round = "Next round, fight", final_round = "Final round, fight"
   function cue(phase, round) {
     if (phase === 'prep') { say('준비'); }
-    else if (phase === 'round') { sfx.bell(1); say(`${roundName(round)} 시작`, 800); }
+    else if (phase === 'round') {
+      sfx.bell(1);
+      if (settings.voiceMode === 'en') sfx.clip(enRoundClip(round), 0.9);
+      else say(`${roundName(round)} 시작`, 800);
+    }
     else if (phase === 'rest') { sfx.bell(3); say('휴식', 1300); }
     else if (phase === 'done') { sfx.bell(3); say('운동 끝. 수고하셨습니다', 1400); }
   }
@@ -324,6 +469,7 @@
       }
       if (S.phase === 'rest' && !S.announced && rem <= 10500) {
         S.announced = true;
+        // 영어 모드는 휴식 중에 음성을 내지 않는다 (녹음 파일에 "fight"까지 들어 있음)
         if (S.durMs >= 15000 && rem > 8000) say(`10초 후 ${roundName(S.round + 1)}`);
       }
       if (S.phase === 'prep' || S.phase === 'rest') {
@@ -337,6 +483,8 @@
   // ---------- 조작 ----------
   function start() {
     unlockAudio();
+    requestMotionPermission();
+    hideUndo();
     closeSheet();
     S.state = 'running';
     if (settings.prepSec > 0) enterPhase('prep', 0, now(), false);
@@ -359,13 +507,50 @@
     requestWakeLock();
     render();
   }
+  // 리셋은 바로 실행하고, 5초 동안 되돌릴 수 있게 직전 상태를 보관한다
+  let undoSnap = null;
+  let undoTimer = 0;
+  const UNDO_SEC = 5;
+
   function reset() {
+    const wasActive = S.state === 'running' || S.state === 'paused';
+    if (wasActive) undoSnap = { ...S, remainMs: currentRemain() };
     S.state = 'idle';
     S.phase = 'idle';
     S.round = 0;
     cancelSpeech();
     releaseWakeLock();
     render();
+    if (wasActive) showUndo();
+  }
+  function showUndo() {
+    const bar = $('#undoBar');
+    let left = UNDO_SEC;
+    $('#undoCount').textContent = left;
+    bar.hidden = false;
+    body.classList.add('undo-open');
+    clearInterval(undoTimer);
+    undoTimer = setInterval(() => {
+      left -= 1;
+      $('#undoCount').textContent = left;
+      if (left <= 0) hideUndo();
+    }, 1000);
+  }
+  function hideUndo() {
+    clearInterval(undoTimer);
+    $('#undoBar').hidden = true;
+    body.classList.remove('undo-open');
+    undoSnap = null;
+  }
+  // 되돌리면 일시정지 상태로 복원한다. 계속하려면 탭하거나 '계속'을 누른다
+  function undoReset() {
+    if (!undoSnap) return;
+    Object.assign(S, undoSnap);
+    S.state = 'paused';
+    hideUndo();
+    requestWakeLock();
+    render();
+    toast('리셋 전으로 되돌렸습니다 · 일시정지 상태');
   }
   function skip() {
     if (S.state !== 'running' && S.state !== 'paused') return;
@@ -386,7 +571,7 @@
     time: $('#time'), label: $('#phaseLabel'), fill: $('#progressFill'), dots: $('#dots'), hint: $('#hint'),
     startLabel: $('#startLabel'), sumRound: $('#sumRound'), sumRest: $('#sumRest'), sumRounds: $('#sumRounds'), sumPrep: $('#sumPrep'),
     idlePresets: $('#idlePresets'), panelPresets: $('#panelPresets'), toast: $('#toast'),
-    voiceToggle: $('#voiceToggle'), warnToggle: $('#warnToggle'), volume: $('#volume'),
+    warnToggle: $('#warnToggle'), volume: $('#volume'),
     testSound: $('#testSound'), testLabel: $('#testLabel'),
   };
 
@@ -521,10 +706,12 @@
     el.sumRest.textContent = settings.restSec ? fmt(settings.restSec) : '없음';
     el.sumRounds.textContent = settings.rounds;
     el.sumPrep.textContent = settings.prepSec ? `${settings.prepSec}초` : '끔';
-    el.voiceToggle.checked = settings.voice;
     el.warnToggle.checked = settings.warn;
     el.volume.value = settings.volume;
-    if (!hasSpeech) { el.voiceToggle.disabled = true; el.voiceToggle.closest('.row').title = '이 브라우저는 음성 안내를 지원하지 않습니다'; }
+    renderSeg('shakeSeg', settings.shake);
+    renderSeg('voiceSeg', settings.voiceMode);
+    renderSeg('bellSeg', settings.bell);
+    if (!hasSpeech) $('#voiceSeg [data-value="ko"]').disabled = true; // 한국어는 브라우저 TTS가 필요
     renderPresets();
   }
 
@@ -569,20 +756,84 @@
   $('#resumeBtn').addEventListener('click', resume);
   $('#skipBtn').addEventListener('click', skip);
 
-  // 리셋은 실수 방지를 위해 길게 눌러야 한다
-  (() => {
-    const btn = $('#resetBtn');
-    let timer = 0;
-    const cancel = () => { clearTimeout(timer); btn.classList.remove('holding'); };
-    btn.addEventListener('pointerdown', e => {
-      e.preventDefault();
-      btn.classList.add('holding');
-      timer = setTimeout(() => { cancel(); reset(); }, 700);
-    });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
-    btn.addEventListener('contextmenu', e => e.preventDefault());
-    btn.addEventListener('click', e => { if (e.detail === 0) reset(); }); // 키보드 접근
-  })();
+  $('#resetBtn').addEventListener('click', reset);
+  $('#undoBtn').addEventListener('click', undoReset);
+
+  // ---------- 흔들기 ----------
+  // 가속도가 기준을 넘는 순간(피크)을 세서, 짧은 시간 안에 여러 번이면 흔든 것으로 본다.
+  // 리셋은 잘못 인식되면 손해가 크므로 더 많이, 더 오래 흔들어야 한다.
+  const SHAKE = {
+    threshold: 14,                       // m/s² (중력 제외). 걷기·가볍게 드는 동작은 보통 이보다 작다
+    minGapMs: 110,                       // 한 번의 흔들림을 두 번 세지 않기 위한 간격
+    pause: { peaks: 4, windowMs: 1000 },
+    reset: { peaks: 6, windowMs: 1500 },
+    cooldownMs: 1500,
+  };
+  const shake = { peaks: [], last: 0, cooldownUntil: 0 };
+  let motionListening = false;
+  let motionPermission = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function' ? 'unknown' : 'granted';
+
+  function onMotion(e) {
+    if (settings.shake === 'off' || (S.state !== 'running' && S.state !== 'paused')) return;
+    let x, y, z, g = 0;
+    const a = e.acceleration;
+    if (a && a.x != null) ({ x, y, z } = a);
+    else {
+      const b = e.accelerationIncludingGravity;
+      if (!b || b.x == null) return;
+      ({ x, y, z } = b);
+      g = 9.81;
+    }
+    const mag = Math.abs(Math.sqrt(x * x + y * y + z * z) - g);
+    const t = now();
+    if (t < shake.cooldownUntil) return;
+    if (mag > SHAKE.threshold && t - shake.last > SHAKE.minGapMs) {
+      shake.peaks.push(t);
+      shake.last = t;
+    }
+    const rule = SHAKE[settings.shake];
+    shake.peaks = shake.peaks.filter(p => t - p < rule.windowMs);
+    if (shake.peaks.length >= rule.peaks) {
+      shake.peaks = [];
+      shake.cooldownUntil = t + SHAKE.cooldownMs;
+      onShake();
+    }
+  }
+  function onShake() {
+    if (navigator.vibrate) navigator.vibrate(120);
+    if (settings.shake === 'reset') reset();
+    else if (S.state === 'running') { pause(); toast('흔들기: 일시정지'); }
+    else if (S.state === 'paused') { resume(); toast('흔들기: 계속'); }
+  }
+  function startMotion() {
+    if (motionListening || motionPermission !== 'granted' || !('DeviceMotionEvent' in window)) return;
+    window.addEventListener('devicemotion', onMotion);
+    motionListening = true;
+  }
+  // iOS는 사용자가 탭한 순간에 권한을 요청해야 한다. Android는 권한 없이 바로 된다
+  function requestMotionPermission() {
+    if (settings.shake === 'off') return;
+    if (motionPermission === 'unknown') {
+      DeviceMotionEvent.requestPermission()
+        .then(r => {
+          motionPermission = r === 'granted' ? 'granted' : 'denied';
+          if (motionPermission === 'granted') startMotion();
+          else toast('동작 센서 권한이 없어 흔들기를 쓸 수 없습니다', 3500);
+        })
+        .catch(() => { motionPermission = 'denied'; });
+    } else startMotion();
+  }
+
+  function renderSeg(id, value) {
+    $$(`#${id} button`).forEach(b => b.setAttribute('aria-checked', String(b.dataset.value === value)));
+  }
+  $$('#shakeSeg button').forEach(b => b.addEventListener('click', () => {
+    settings.shake = b.dataset.value;
+    shake.peaks = [];
+    settingsChanged();
+    requestMotionPermission();
+    if (settings.shake !== 'off' && !('DeviceMotionEvent' in window)) toast('이 기기는 동작 센서를 지원하지 않습니다', 3000);
+  }));
 
   $$('[data-open]').forEach(btn => btn.addEventListener('click', () => openSheet(btn.dataset.open)));
   $('#closeSettings').addEventListener('click', closeSheet);
@@ -615,13 +866,25 @@
     });
   });
 
-  el.voiceToggle.addEventListener('change', () => { settings.voice = el.voiceToggle.checked; if (!settings.voice) cancelSpeech(); settingsChanged(); });
+  $$('#voiceSeg button').forEach(b => b.addEventListener('click', () => {
+    settings.voiceMode = b.dataset.value;
+    cancelSpeech();
+    settingsChanged();
+    unlockAudio(); // 영어 녹음 미리 받기
+  }));
+  $$('#bellSeg button').forEach(b => b.addEventListener('click', async () => {
+    settings.bell = b.dataset.value;
+    settingsChanged();
+    unlockAudio();
+    if (settings.bell === 'real') await sfx.load('bell');
+    sfx.bell(1); // 미리듣기
+  }));
   el.warnToggle.addEventListener('change', () => { settings.warn = el.warnToggle.checked; settingsChanged(); });
   el.volume.addEventListener('input', () => { settings.volume = Number(el.volume.value); sfx.setVolume(settings.volume); saveSettings(); });
 
   // 소리 테스트: 재생이 끝날 때까지 버튼을 잠가서 연타로 소리가 겹치지 않게 한다
   let testing = false;
-  el.testSound.addEventListener('click', () => {
+  el.testSound.addEventListener('click', async () => {
     if (testing) return;
     testing = true;
     el.testSound.disabled = true;
@@ -635,11 +898,17 @@
       el.testLabel.textContent = '소리 테스트';
     };
     unlockAudio();
+    if (settings.bell === 'real') await sfx.load('bell');
     sfx.bell(1);
     setTimeout(() => sfx.warn(), 1400);
-    // 음성이 있으면 말이 끝날 때 풀고, 없으면 벨 여운이 끝나는 3초 뒤에 푼다. 8초는 안전장치
-    const spoke = say('1라운드 시작', 2200, () => setTimeout(done, 200));
-    fallback = setTimeout(done, spoke ? 8000 : 3000);
+    // 음성이 끝나면 버튼을 푼다. 음성이 없으면 3초 뒤, 8초는 안전장치
+    if (settings.voiceMode === 'en') {
+      const dur = await sfx.clip('round1', 2.2);
+      fallback = setTimeout(done, dur ? (2.2 + dur) * 1000 + 300 : 3000);
+    } else {
+      const spoke = say('1라운드 시작', 2200, () => setTimeout(done, 200));
+      fallback = setTimeout(done, spoke ? 8000 : 3000);
+    }
   });
 
   function onPresetClick(e) {
@@ -710,6 +979,9 @@
   buildDisplay();
   renderSettings();
   render();
+  if (settings.shake !== 'off') startMotion(); // Android는 바로, iOS는 시작 버튼을 누를 때 권한 요청
+  // 첫 터치에서 녹음 파일을 미리 받아 둔다. 그래야 첫 라운드 종부터 실제 종소리가 난다
+  document.addEventListener('pointerdown', () => { sfx.ensure(); preloadSounds(); }, { once: true, capture: true });
   setInterval(tick, 100);
 
   // 서비스 워커: 앱을 다시 열거나 돌아올 때마다 새 버전을 확인한다.

@@ -52,12 +52,17 @@
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
         <span>계속</span>
       </button>
-      <button id="resetBtn" class="btn stack hold" type="button">
+      <button id="resetBtn" class="btn stack" type="button">
         <svg class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3"/><path d="M3.5 4v4.5H8"/></svg>
-        <span>리셋 <small>길게 누르기</small></span>
+        <span>리셋</span>
       </button>
     </div>
   </main>
+
+  <div id="undoBar" role="status" hidden>
+    <span id="undoText">리셋했습니다</span>
+    <button id="undoBtn" class="btn solid" type="button">되돌리기 <b id="undoCount">5</b></button>
+  </div>
 
   <div id="scrim"></div>
 
@@ -99,10 +104,22 @@
 
     <section>
       <h3>소리</h3>
-      <label class="row">
-        <span>음성 안내</span>
-        <input type="checkbox" class="switch" id="voiceToggle">
-      </label>
+      <div class="field">
+        <span class="field-label">음성 안내</span>
+        <div class="seg" id="voiceSeg" role="radiogroup" aria-label="음성 안내">
+          <button type="button" role="radio" data-value="off">끔</button>
+          <button type="button" role="radio" data-value="ko">한국어</button>
+          <button type="button" role="radio" data-value="en">영어 (남성)</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">라운드 종소리 <small>누르면 미리듣기</small></span>
+        <div class="seg" id="bellSeg" role="radiogroup" aria-label="라운드 종소리">
+          <button type="button" role="radio" data-value="real">실제 종</button>
+          <button type="button" role="radio" data-value="synth">합성 벨</button>
+          <button type="button" role="radio" data-value="electric">전기 벨</button>
+        </div>
+      </div>
       <label class="row">
         <span>종료 30초 전 경고음</span>
         <input type="checkbox" class="switch" id="warnToggle">
@@ -115,6 +132,16 @@
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <span id="testLabel">소리 테스트</span>
       </button>
+    </section>
+
+    <section>
+      <h3>흔들기</h3>
+      <div class="seg" id="shakeSeg" role="radiogroup" aria-label="폰을 흔들었을 때">
+        <button type="button" role="radio" data-value="off">끔</button>
+        <button type="button" role="radio" data-value="pause">일시정지·계속</button>
+        <button type="button" role="radio" data-value="reset">리셋</button>
+      </div>
+      <p class="note" id="shakeNote">글러브를 낀 채로 폰을 흔들어 조작합니다. 리셋은 더 세게, 더 오래 흔들어야 작동합니다.</p>
     </section>
 
     <p class="keys">스페이스 시작·일시정지 · → 건너뛰기 · F 전체화면</p>

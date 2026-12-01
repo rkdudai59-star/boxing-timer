@@ -1,10 +1,13 @@
 // 재배포할 때마다 VERSION을 올린다 (app.js의 APP_VERSION과 같게).
 // sw.js 내용이 바뀌면 브라우저가 새 서비스 워커를 설치하고, 이전 버전 캐시는 activate에서 지운다.
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = `boxing-timer-${VERSION}`;
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './manifest.webmanifest',
   './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png',
+  // 오프라인에서도 종소리와 영어 음성이 나오도록 미리 받아 둔다 (약 720KB)
+  './sounds/bell.m4a', './sounds/voice/next_round.mp3', './sounds/voice/final_round.mp3',
+  ...Array.from({ length: 12 }, (_, i) => `./sounds/voice/round${i + 1}.mp3`),
 ];
 
 self.addEventListener('install', e => {
