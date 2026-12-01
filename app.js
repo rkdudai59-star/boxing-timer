@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.2.1'; // sw.js의 VERSION과 같게 올린다
+  const APP_VERSION = '1.3.0'; // sw.js의 VERSION과 같게 올린다
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const body = document.body;
@@ -32,11 +32,18 @@
     },
   };
 
+  // 값은 1초(1라운드) 단위로 저장한다. step은 +/− 버튼이 움직이는 간격일 뿐이다
   function clampKey(key, v) {
     const L = LIMITS[key];
     const n = Number(v);
     if (!Number.isFinite(n)) return DEFAULTS[key];
-    return Math.min(L.max, Math.max(L.min, Math.round(n / L.step) * L.step));
+    return Math.min(L.max, Math.max(L.min, Math.round(n)));
+  }
+  // +/−는 step의 배수로 맞춰 움직인다 (예: 2:47 → + 3:00, − 2:45)
+  function stepValue(key, v, dir) {
+    const s = LIMITS[key].step;
+    const next = dir > 0 ? Math.floor(v / s) * s + s : Math.ceil(v / s) * s - s;
+    return clampKey(key, next);
   }
 
   const saved = store.get(KEY_SETTINGS, {}) || {};
@@ -909,7 +916,7 @@
       let t1 = 0;
       let t2 = 0;
       const step = () => {
-        const next = clampKey(key, settings[key] + dir * LIMITS[key].step);
+        const next = stepValue(key, settings[key], dir);
         if (next === settings[key]) return;
         settings[key] = next;
         settingsChanged();
@@ -1021,7 +1028,152 @@
   }
   if (fsEnabled) { fsBtn.hidden = false; fsBtn.addEventListener('click', toggleFullscreen); }
 
+  // ---------- 숫자 휠 팝업 ----------
+  // 바깥(어두운 부분)이나 취소를 누르면 저장하지 않고 닫는다. 확인을 눌러야 적용된다.
+  const picker = (() => {
+    const ROW_H = 44;
+    const root = $('#picker');
+    const wheelsEl = $('#wheels');
+    const valueEl = $('#pickerValue');
+    const hintEl = $('#pickerHint');
+    const LABELS = { roundSec: '라운드 시간', restSec: '휴식 시간', rounds: '라운드 수', prepSec: '준비 카운트다운' };
+    const isTime = key => key === 'roundSec' || key === 'restSec';
+    let key = null;
+    let wheels = []; // { el, values, idx }
+    let lastFocus = null;
+
+    const show = (k, v) => (k === 'rounds' ? `${v}라운드` : k === 'prepSec' ? (v ? `${v}초` : '끔') : fmt(v));
+
+    function buildWheel(values, label, unit) {
+      const col = document.createElement('div');
+      col.className = 'wheel-col';
+      const el = document.createElement('div');
+      el.className = 'wheel';
+      el.tabIndex = 0;
+      el.setAttribute('role', 'listbox');
+      el.setAttribute('aria-label', unit);
+      el.innerHTML = `<div class="wheel-pad"></div>${values.map((v, i) => `<div class="wheel-item" role="option" data-i="${i}">${label(v)}</div>`).join('')}<div class="wheel-pad"></div>`;
+      col.append(el);
+      if (unit) {
+        const u = document.createElement('span');
+        u.className = 'wheel-unit';
+        u.textContent = unit;
+        col.append(u);
+      }
+      const w = { el, values, idx: 0 };
+      let settleTimer = 0;
+      el.addEventListener('scroll', () => {
+        const i = Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ROW_H)));
+        if (i !== w.idx) {
+          w.idx = i;
+          markSel(w);
+          if (navigator.vibrate) { try { navigator.vibrate(4); } catch { /* 무시 */ } }
+          update(false);
+        }
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => update(true), 140); // 멈춘 뒤 범위 밖이면 맞춰 준다
+      }, { passive: true });
+      el.addEventListener('click', e => {
+        const item = e.target.closest('.wheel-item');
+        if (item) scrollTo(w, Number(item.dataset.i), true);
+      });
+      el.addEventListener('keydown', e => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          scrollTo(w, w.idx + (e.key === 'ArrowDown' ? 1 : -1), true);
+        }
+      });
+      return { col, w };
+    }
+    function markSel(w) {
+      w.el.querySelectorAll('.wheel-item.sel').forEach(n => n.classList.remove('sel'));
+      w.el.querySelector(`.wheel-item[data-i="${w.idx}"]`)?.classList.add('sel');
+    }
+    function scrollTo(w, i, smooth) {
+      i = Math.max(0, Math.min(w.values.length - 1, i));
+      w.idx = i;
+      markSel(w);
+      w.el.scrollTo({ top: i * ROW_H, behavior: smooth ? 'smooth' : 'auto' });
+    }
+
+    function current() {
+      if (isTime(key)) return wheels[0].values[wheels[0].idx] * 60 + wheels[1].values[wheels[1].idx];
+      return wheels[0].values[wheels[0].idx];
+    }
+    function setWheels(v) {
+      if (isTime(key)) {
+        scrollTo(wheels[0], wheels[0].values.indexOf(Math.floor(v / 60)), false);
+        scrollTo(wheels[1], v % 60, false);
+      } else {
+        scrollTo(wheels[0], wheels[0].values.indexOf(v), false);
+      }
+    }
+    // 휠 조합이 범위를 벗어나면(예: 15:30) 범위 안 값으로 보여 주고, 멈추면 휠도 맞춘다
+    function update(settled) {
+      const raw = current();
+      const v = clampKey(key, raw);
+      valueEl.textContent = show(key, v);
+      const L = LIMITS[key];
+      hintEl.textContent = raw !== v ? (raw > v ? `최대 ${show(key, L.max)}` : `최소 ${show(key, L.min)}`) : '';
+      if (settled && raw !== v && isTime(key)) {
+        scrollTo(wheels[0], wheels[0].values.indexOf(Math.floor(v / 60)), true);
+        scrollTo(wheels[1], v % 60, true);
+      }
+    }
+
+    function open(k) {
+      key = k;
+      const L = LIMITS[k];
+      const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+      wheelsEl.innerHTML = '';
+      wheels = [];
+      if (isTime(k)) {
+        const m = buildWheel(range(Math.floor(L.min / 60), Math.floor(L.max / 60)), v => v, '분');
+        const s = buildWheel(range(0, 59), v => String(v).padStart(2, '0'), '초');
+        const colon = document.createElement('span');
+        colon.className = 'wheel-colon';
+        colon.textContent = ':';
+        wheelsEl.append(m.col, colon, s.col);
+        wheels = [m.w, s.w];
+      } else {
+        const unit = k === 'rounds' ? '라운드' : '초';
+        const one = buildWheel(range(L.min, L.max), v => (k === 'prepSec' && v === 0 ? '끔' : v), unit);
+        wheelsEl.append(one.col);
+        wheels = [one.w];
+      }
+      $('#pickerTitle').textContent = LABELS[k];
+      lastFocus = document.activeElement;
+      root.hidden = false;
+      setWheels(settings[k]);
+      update(false);
+      requestAnimationFrame(() => { setWheels(settings[k]); wheels[0].el.focus({ preventScroll: true }); });
+    }
+    function close() {
+      root.hidden = true;
+      key = null;
+      if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+    }
+    function confirm() {
+      if (!key) return;
+      const v = clampKey(key, current());
+      const k = key;
+      close();
+      if (v !== settings[k]) { settings[k] = v; settingsChanged(); }
+    }
+
+    $$('[data-cancel]', root).forEach(b => b.addEventListener('click', close));
+    $('#pickerOk').addEventListener('click', confirm);
+    $$('.row[data-key] [data-pick]').forEach(b => b.addEventListener('click', () => open(b.closest('.row').dataset.key)));
+    return { open, close, confirm, isOpen: () => !root.hidden };
+  })();
+
   document.addEventListener('keydown', e => {
+    // 팝업이 열려 있으면 Esc=취소, Enter=확인만 받고 타이머 단축키는 막는다
+    if (picker.isOpen()) {
+      if (e.key === 'Escape') { e.preventDefault(); picker.close(); }
+      else if (e.key === 'Enter') { e.preventDefault(); picker.confirm(); }
+      return;
+    }
     if (e.target.matches('input[type="range"]') && e.code !== 'Space') return;
     if (e.code === 'Space') { e.preventDefault(); toggle(); }
     else if (e.key === 'Escape') closeSheet();

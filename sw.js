@@ -1,6 +1,6 @@
 // 재배포할 때마다 VERSION을 올린다 (app.js의 APP_VERSION과 같게).
 // sw.js 내용이 바뀌면 브라우저가 새 서비스 워커를 설치하고, 이전 버전 캐시는 activate에서 지운다.
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const CACHE = `boxing-timer-${VERSION}`;
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './manifest.webmanifest',

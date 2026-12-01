@@ -375,7 +375,7 @@ body.sheet-open #scrim { opacity: 1; pointer-events: auto; }
 .row.flash { background: var(--glass-2); transition: none; }
 label.row { cursor: pointer; }
 
-.stepper { display: grid; grid-template-columns: 48px 84px 48px; align-items: center; gap: 6px; }
+.stepper { display: grid; grid-template-columns: 40px 48px 78px 48px; align-items: center; gap: 6px; flex: none; }
 .stepper button {
   height: 48px;
   border-radius: 14px;
@@ -391,6 +391,91 @@ label.row { cursor: pointer; }
 .stepper button:active { background: rgba(255, 236, 224, .16); }
 .stepper button:disabled { opacity: .3; }
 .stepper output { text-align: center; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--neon-core); }
+/* 튠 아이콘: 누르면 휠 팝업 */
+.stepper .tune { display: grid; place-items: center; padding: 0; background: none; border-color: transparent; box-shadow: none; color: var(--muted); }
+.stepper .tune svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.stepper .tune:active, .stepper .tune:hover { color: var(--neon-core); background: var(--glass-2); }
+/* 숫자도 누르면 휠 팝업. 눌러진다는 걸 점선 밑줄로 살짝 알려 준다 */
+.stepper .val { padding: 0; background: none; border-color: transparent; box-shadow: none; }
+.stepper .val output { text-decoration: underline dotted color-mix(in srgb, var(--neon-core) 45%, transparent); text-underline-offset: 6px; text-decoration-thickness: 2px; }
+.stepper .val:active, .stepper .val:hover { background: var(--glass-2); }
+
+/* ---------- 숫자 휠 팝업 ---------- */
+#picker { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; }
+#picker[hidden] { display: none; }
+.picker-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .6); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); animation: fade-in .18s ease; }
+.picker-card {
+  position: relative;
+  width: min(100%, 340px);
+  padding: 20px 18px 18px;
+  border-radius: 24px;
+  border: 1px solid var(--stroke-2);
+  background: rgb(26, 17, 14);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7), 0 0 60px -20px color-mix(in srgb, var(--neon) 50%, transparent);
+  text-align: center;
+  animation: pop-in .2s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes pop-in { from { opacity: 0; transform: scale(.94); } }
+.picker-card h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+.picker-value {
+  margin: 6px 0 12px;
+  font-size: 40px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--neon-core);
+  text-shadow: 0 0 18px color-mix(in srgb, var(--neon) 70%, transparent);
+}
+.wheels { position: relative; display: flex; justify-content: center; align-items: center; gap: 6px; height: 220px; }
+/* 가운데 선택 띠 */
+.wheels::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 50%;
+  height: 46px;
+  transform: translateY(-50%);
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--neon) 55%, transparent);
+  background: color-mix(in srgb, var(--neon) 12%, transparent);
+  pointer-events: none;
+}
+.wheel-col { display: flex; align-items: center; gap: 4px; position: relative; z-index: 1; }
+.wheel {
+  height: 220px;
+  width: 80px;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent);
+  mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent);
+  touch-action: pan-y;
+  outline: none;
+}
+.wheel::-webkit-scrollbar { display: none; }
+.wheel:focus-visible { box-shadow: inset 0 0 0 2px var(--neon-core); border-radius: 14px; }
+.wheel-pad { height: 88px; }
+.wheel-item {
+  height: 44px;
+  display: grid;
+  place-items: center;
+  scroll-snap-align: center;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: color .1s, font-size .1s;
+}
+.wheel-item.sel { color: var(--text); font-size: 28px; font-weight: 800; }
+.wheel-unit { font-size: 13px; color: var(--muted); min-width: 2.2em; text-align: left; }
+.wheel-colon { position: relative; z-index: 1; font-size: 26px; font-weight: 800; color: var(--muted); margin: 0 -2px; }
+.picker-hint { min-height: 1.4em; margin: 10px 0 4px; font-size: 12px; color: var(--muted); }
+.picker-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
 
 .switch {
   appearance: none;

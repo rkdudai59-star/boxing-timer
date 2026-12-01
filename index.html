@@ -59,6 +59,21 @@
     </div>
   </main>
 
+  <!-- 숫자 직접 설정 팝업: 바깥을 누르거나 취소하면 저장 안 함, 확인을 눌러야 적용 -->
+  <div id="picker" hidden>
+    <div class="picker-scrim" data-cancel></div>
+    <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
+      <h3 id="pickerTitle">라운드 시간</h3>
+      <div class="picker-value" id="pickerValue">3:00</div>
+      <div class="wheels" id="wheels"></div>
+      <p class="picker-hint" id="pickerHint"></p>
+      <div class="picker-actions">
+        <button type="button" class="btn neutral" data-cancel>취소</button>
+        <button type="button" class="btn solid" id="pickerOk">확인</button>
+      </div>
+    </div>
+  </div>
+
   <div id="undoBar" role="status" hidden>
     <span id="undoText">리셋했습니다</span>
     <button id="undoBtn" class="btn solid" type="button">되돌리기 <b id="undoCount">5</b></button>
@@ -86,19 +101,19 @@
       <h3>시간</h3>
       <div class="row" data-key="roundSec">
         <span>라운드 시간</span>
-        <div class="stepper"><button type="button" data-step="-1" aria-label="줄이기">−</button><output></output><button type="button" data-step="1" aria-label="늘리기">+</button></div>
+        <div class="stepper"><button type="button" class="tune" data-pick aria-label="직접 설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button><button type="button" data-step="-1" aria-label="줄이기">−</button><button type="button" class="val" data-pick aria-label="직접 설정"><output></output></button><button type="button" data-step="1" aria-label="늘리기">+</button></div>
       </div>
       <div class="row" data-key="restSec">
         <span>휴식 시간</span>
-        <div class="stepper"><button type="button" data-step="-1" aria-label="줄이기">−</button><output></output><button type="button" data-step="1" aria-label="늘리기">+</button></div>
+        <div class="stepper"><button type="button" class="tune" data-pick aria-label="직접 설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button><button type="button" data-step="-1" aria-label="줄이기">−</button><button type="button" class="val" data-pick aria-label="직접 설정"><output></output></button><button type="button" data-step="1" aria-label="늘리기">+</button></div>
       </div>
       <div class="row" data-key="rounds">
         <span>라운드 수</span>
-        <div class="stepper"><button type="button" data-step="-1" aria-label="줄이기">−</button><output></output><button type="button" data-step="1" aria-label="늘리기">+</button></div>
+        <div class="stepper"><button type="button" class="tune" data-pick aria-label="직접 설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button><button type="button" data-step="-1" aria-label="줄이기">−</button><button type="button" class="val" data-pick aria-label="직접 설정"><output></output></button><button type="button" data-step="1" aria-label="늘리기">+</button></div>
       </div>
       <div class="row" data-key="prepSec">
         <span>준비 카운트다운 <small>0이면 끔</small></span>
-        <div class="stepper"><button type="button" data-step="-1" aria-label="줄이기">−</button><output></output><button type="button" data-step="1" aria-label="늘리기">+</button></div>
+        <div class="stepper"><button type="button" class="tune" data-pick aria-label="직접 설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button><button type="button" data-step="-1" aria-label="줄이기">−</button><button type="button" class="val" data-pick aria-label="직접 설정"><output></output></button><button type="button" data-step="1" aria-label="늘리기">+</button></div>
       </div>
     </section>
 
