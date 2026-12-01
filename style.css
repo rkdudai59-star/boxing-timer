@@ -339,7 +339,11 @@ body.sheet-open #settings {
 }
 body.sheet-open #scrim { opacity: 1; pointer-events: auto; }
 
-.handle { width: 40px; height: 5px; border-radius: 3px; background: var(--stroke-2); margin: 4px auto; }
+.handle { position: relative; width: 40px; height: 5px; border-radius: 3px; background: var(--stroke-2); margin: 4px auto; }
+.handle::before { content: ""; position: absolute; inset: -12px -80px; } /* 손잡이 터치 영역을 넓힌다 */
+/* 끌어서 닫기: 손잡이·제목을 끄는 동안엔 스크롤 대신 시트가 따라 내려온다 */
+.handle, .panel-head { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+#settings.dragging, body.sheet-open #settings.dragging { transition: none; }
 .panel-head {
   display: flex;
   align-items: center;
@@ -519,6 +523,7 @@ body.undo-open #toast { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 80
   }
   body[data-state="running"] #settings, body[data-state="paused"] #settings { display: none; }
   .handle, #closeSettings, #summary, #idlePresets, #scrim { display: none; }
+  .panel-head { touch-action: auto; cursor: auto; } /* 옆 패널은 끌어서 닫지 않는다 */
   .keys { display: block; }
 }
 

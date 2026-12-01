@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.2.0'; // sw.js의 VERSION과 같게 올린다
+  const APP_VERSION = '1.2.1'; // sw.js의 VERSION과 같게 올린다
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const body = document.body;
@@ -745,6 +745,67 @@
     }
   }
   function closeSheet() { body.classList.remove('sheet-open'); }
+
+  // 바텀시트 윗부분(손잡이·제목)을 아래로 끌면 닫힌다.
+  // 90px 넘게 끌거나 빠르게 튕기면 닫히고, 아니면 제자리로 돌아간다.
+  (() => {
+    const sheet = $('#settings');
+    const scrim = $('#scrim');
+    const DRAG_START = 6;     // 이만큼 움직여야 끌기로 본다 (그 전엔 '완료' 버튼 탭으로 처리)
+    const CLOSE_DIST = 90;    // px
+    const CLOSE_SPEED = 0.6;  // px/ms
+    let active = false;
+    let dragging = false;
+    let startY = 0;
+    let dy = 0;
+    let t0 = 0;
+    let pid = null;
+
+    function onDown(e) {
+      if (wideMQ.matches || !body.classList.contains('sheet-open')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      active = true;
+      dragging = false;
+      startY = e.clientY;
+      dy = 0;
+      t0 = performance.now();
+      pid = e.pointerId;
+      // 빠르게 끌어 영역을 벗어나도 움직임을 놓치지 않게 바로 붙잡는다.
+      // 단, '완료' 버튼 위에서는 붙잡지 않는다 (붙잡으면 버튼 클릭이 사라짐)
+      if (!e.target.closest('button')) {
+        try { e.currentTarget.setPointerCapture(pid); } catch { /* 무시 */ }
+      }
+    }
+    function onMove(e) {
+      if (!active || e.pointerId !== pid) return;
+      dy = Math.max(0, e.clientY - startY);
+      if (!dragging && dy > DRAG_START) {
+        dragging = true;
+        sheet.classList.add('dragging');
+        try { e.currentTarget.setPointerCapture(pid); } catch { /* 무시 */ }
+      }
+      if (dragging) {
+        sheet.style.transform = `translateY(${dy}px)`;
+        scrim.style.opacity = String(Math.max(0, 1 - dy / sheet.offsetHeight));
+      }
+    }
+    function onUp() {
+      if (!active) return;
+      active = false;
+      if (!dragging) return;
+      const speed = dy / Math.max(1, performance.now() - t0);
+      sheet.classList.remove('dragging');
+      sheet.style.transform = '';
+      scrim.style.opacity = '';
+      if (dy > CLOSE_DIST || speed > CLOSE_SPEED) closeSheet();
+    }
+    $$('#settings .handle, #settings .panel-head').forEach(zone => {
+      zone.addEventListener('pointerdown', onDown);
+      zone.addEventListener('pointermove', onMove);
+      zone.addEventListener('pointerup', onUp);
+      zone.addEventListener('pointercancel', onUp);
+    });
+  })();
 
   // ---------- 이벤트 ----------
   $('#stage').addEventListener('click', e => {
